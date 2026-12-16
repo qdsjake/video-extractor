@@ -1,0 +1,40 @@
+# ---- 本机环境 / 运行时产物（绝不入库）----
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 浏览器持久化 profile：内含登录 cookie（抖音 / Edge / Chrome）
+profile/
+
+# 下载与转写产物
+downloads/
+*.mp4
+*.mp3
+*.m4a
+*.webm
+*.part
+*.ytdl
+
+# 本机个性化配置与凭据
+local_config.json
+cookies.txt
+*.cookies
+.env
+
+# 模型缓存（faster-whisper / huggingface）
+.cache/
+huggingface/
+models/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---- 开发期产物 ----
+PROMPT.md

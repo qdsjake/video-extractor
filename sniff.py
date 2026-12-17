@@ -120,11 +120,11 @@ async def main() -> int:
     async with async_playwright() as p:
         try:
             browser = await p.chromium.launch(
-                channel="chrome", headless=True,
+                channel="msedge", headless=True,
                 args=["--disable-blink-features=AutomationControlled", "--mute-audio",
                       "--no-first-run", "--no-default-browser-check"])
         except Exception as e:
-            emit({"ok": False, "error": f"启动 Chrome 失败：{e}"})
+            emit({"ok": False, "error": f"启动浏览器(Edge)失败：{e}"})
             return 1
         kw = {"user_agent": UA, "locale": "zh-CN", "viewport": {"width": 1440, "height": 900}}
         if a.proxy:

@@ -3,7 +3,11 @@
 > 一个 Windows 桌面工具：粘贴视频链接 → 自动识别平台 → 下载视频 / 提取文字稿。
 > 覆盖 YouTube、B站、抖音、TikTok、快手、小红书、微博等 15+ 平台，长尾站点走浏览器媒体流嗅探兜底。
 
+![截图](docs/screenshot.png)
+
 **技术栈**：Python 3.11 · tkinter · yt-dlp · Playwright · ffmpeg · faster-whisper（CTranslate2）
+
+**代码量**：约 2500 行 Python，6 个模块（GUI / 调度引擎 / 抖音专用通道 / 嗅探兜底 / 多线程下载器 / 讲稿引擎），无框架依赖。
 
 ---
 

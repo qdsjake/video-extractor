@@ -94,7 +94,14 @@ class App:
     def _build(self):
         r = self.root
         r.title("视频提取器  ·  抖音 / B站 / YouTube / 快手 / 小红书 …")
-        w, h = 1060, 800
+        w, h = 1150, 820
+        # 窄屏保护：屏幕放不下时按可用宽度收缩（参数行右侧按钮优先保位）
+        try:
+            sw0, sh0 = r.winfo_screenwidth(), r.winfo_screenheight()
+            w = min(w, max(880, sw0 - 40))
+            h = min(h, max(640, sh0 - 80))
+        except Exception:
+            pass
         r.update_idletasks()
         sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
         r.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h)//2-40)}")

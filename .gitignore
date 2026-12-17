@@ -38,3 +38,6 @@ desktop.ini
 
 # ---- 开发期产物 ----
 PROMPT.md
+
+# 开发期脚本
+.hermes_*.py

@@ -25,7 +25,7 @@
 |---|---|
 | YouTube / TikTok / X / Instagram / Vimeo | yt-dlp，按站点自动切换代理（探测本地 7897 端口存活） |
 | B站 / 快手 / 小红书 / 微博 / 西瓜 / 腾讯 / 优酷 / 爱奇艺 / 网易云 | yt-dlp 直连 |
-| 抖音 | Playwright 复用持久化浏览器 profile，**双路取流**（见 §3.2） |
+| 抖音 | 手机 UA 取分享页 SSR 直链，**免登录免验证码**；失败再降级 Playwright 双路取流（见 §3.2） |
 | yt-dlp 不认识的站点 / blob 播放器 | 浏览器嗅探：抓页面自己发出的 m3u8 / mp4，ffmpeg 落盘 |
 | 无字幕视频 → 文字稿 | 只下音轨，faster-whisper 本机转写（GPU/CPU 自适应），**不上传任何服务器** |
 | 有字幕视频 → 文字稿 | 平台字幕优先，几秒出稿，不下载视频 |
@@ -37,7 +37,7 @@
 | 常见做法 | 本工具 |
 |---|---|
 | 装 yt-dlp 敲命令行、记参数、记 `-f` 格式串 | 图形界面：粘贴 → 选画质 → 点开始，抖音分享口令直接粘 |
-| 抖音固定 `403 Fresh cookies are needed`，杀进程丢登录态 | 持久化 profile 过一次滑块，之后全程 headless；**双路取流**兜底 |
+| 抖音弹验证码、必须登录、cookie 过期就废 | 走分享页 SSR 直链，**不登录、不弹验证、不启浏览器**；真被风控才走登录态兜底 |
 | yt-dlp 不认识的站点只能放弃 | 自动降级到浏览器媒体流嗅探（m3u8/mp4），ffmpeg 落盘 |
 | 想转文字稿要传第三方平台 / 自己装模型折腾 | 一条命令在本机跑 Whisper，**不上传任何数据**；有字幕直接秒出 |
 | 下载器只能一个个等 | 1–5 路并发 + 16 线程分段，单文件实测 27MB/s |
@@ -46,7 +46,7 @@
 
 | 平台 | 路径 |
 |---|---|
-| 抖音 | Playwright 持久化登录态 + 双路取流（`aweme/detail` → CDN 流嗅探） |
+| 抖音 | 分享页 `_ROUTER_DATA` → `play` 直链（免登录）；兜底 Playwright 持久化登录态 |
 | B站 / 快手 / 小红书 / 微博 / 西瓜 / 腾讯 / 优酷 / 爱奇艺 / 网易云 | yt-dlp 直连 |
 | YouTube / TikTok / X / Instagram / Vimeo | yt-dlp + 自动代理分流 |
 | 其它任意站点 | 浏览器嗅探兜底 |
@@ -59,7 +59,7 @@
 app.py          GUI 主程序（tkinter）：任务队列、线程池、主线程消息泵、单实例保护
   │
   ├─ core.py         调度引擎：URL 提取 → 平台识别 → 代理决策 → 四层下载策略与降级
-  │    ├─ douyin.py    抖音专用：Playwright 拦截 aweme/detail + CDN 流嗅探
+  │    ├─ douyin.py    抖音专用：分享页 SSR 直链（默认） + Playwright 拦截（兜底）
   │    ├─ sniff.py     长尾兜底：浏览器媒体流嗅探 → fastdl / ffmpeg 落盘
   │    └─ fastdl.py    IDM 式多线程分段下载（Range 探测 / 预分配 / 偏移写 / 断点续）
   │
@@ -77,7 +77,7 @@ app.py          GUI 主程序（tkinter）：任务队列、线程池、主线�
 ### 3.1 四层下载策略
 
 ```
-链接 ──▶ 平台识别 ──▶ 抖音？ ──是──▶ douyin.py（浏览器拦截）
+链接 ──▶ 平台识别 ──▶ 抖音？ ──是──▶ douyin.py（分享页直链；失败再开浏览器）
                 │否
                 ▼
           yt-dlp 解析 ──成功──▶ 单文件直链？ ──是──▶ fastdl.py 多线程分段
@@ -88,14 +88,20 @@ app.py          GUI 主程序（tkinter）：任务队列、线程池、主线�
           浏览器嗅探（sniff.py）──▶ mp4 直链 → fastdl；m3u8 → ffmpeg
 ```
 
-### 3.2 抖音双路取流
+### 3.2 抖音：直链优先，浏览器兜底
 
-抖音网页版改过接口：`aweme/detail` 不再稳定返回，SSR 的 RENDER_DATA 里也没有 `bit_rate`。所以走两条路：
+**默认全程不用登录、不会弹验证码**：
 
-1. **优先拦截 `aweme/detail`**：旧版页面和部分账号还会走它，能直接拿到 1080×1920 的多档 `bit_rate` 列表；
-2. **拦不到就抓播放器自己拉的 CDN 流**：监听 `*.douyinvod.com/.../video/tos/cn/...` 的 video/mp4 响应，用 `Content-Range` 反推文件大小，**选最大那档**下载。
+1. 短链 / 分享口令 → HTTP 重定向拿到 `aweme_id`；
+2. 用**手机 UA** 请求 `https://www.iesdouyin.com/share/video/<id>/`，解析 SSR 里的 `_ROUTER_DATA`
+   → `videoInfoRes.item_list[0].video`（标题、作者、`play_addr`、分辨率）；
+3. `play_addr` 是带水印的 `playwm`，把 `/playwm/` 换成 `/play/`、`ratio=720p` 换成 `ratio=1080p`，
+   跟着 302 到 `*.douyinvod.com` 的 CDN mp4 直链；
+4. 交给 `fastdl.py` 多线程分段下载（实测 1080P 4.4MB / 4 线程 1.6s）。
 
-风控处理：全新无 cookie 的 context 会被丢进验证码中间页，因此用持久化 profile。第一次 `--login` 开可见窗口过滑块，脚本检测到通过后**优雅关闭**（不是 kill）让 cookie 落盘，之后全程 headless。
+**兜底**（直连被风控或页面改版时才走）：Playwright 复用持久化 profile 拦截 `aweme/detail`
+或播放器自己拉的 CDN 流；第一次 `--login` 过滑块后优雅关闭写盘 cookie，之后全程 headless。
+界面的「抖音授权」按钮只在兜底时需要点。
 
 ### 3.3 IDM 式多线程分段下载（`fastdl.py`）
 
@@ -202,7 +208,7 @@ venv\Scripts\python.exe transcribe.py "<链接>" ./downloads
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| `Fresh cookies are needed` | 抖音/微博风控。抖音点界面右上「抖音授权」过一次滑块即可 |
+| 抖音提示`安全验证 / Fresh cookies are needed` | 正常情况下**不会出现**（默认走直链免登录）。真弹了说明直连被风控：点界面右上「抖音授权」过一次滑块，之后复用 |
 | `Unsupported URL` | yt-dlp 不认识 → 自动转浏览器嗅探；嗅探也失败通常是 DRM 加密内容 |
 | `ffmpeg 拉流失败` | m3u8 分片 403/加密，多为需要登录的付费内容 |
 | B站 1080P+ 下不了 | 720P 及以下免费；高码率/大会员内容需导出 cookies.txt（Netscape 格式）后点「🍪 Cookies」载入 |
@@ -225,7 +231,7 @@ venv\Scripts\python.exe transcribe.py "<链接>" ./downloads
 - 仅用于个人学习与研究用途。请遵守各平台服务条款与版权规定，不要用于批量搬运或商业用途。
 - 不支持、也不尝试绕过 DRM 加密内容。
 - 工具本身不上传任何数据：视频下载到本地，语音转写在本机完成（模型文件首次从 Hugging Face 或其镜像下载）。
-- 抖音模块依赖本机登录态（浏览器 profile），profile 目录不会进入版本库。
+- 抖音默认走免登录直链；只有被风控时才用本机登录态（浏览器 profile），profile 目录不会进入版本库。
 
 ---
 

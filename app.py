@@ -404,8 +404,7 @@ class App:
         py = os.path.join(HERE, "venv", "Scripts", "python.exe")
         if not os.path.exists(py):
             py = sys.executable
-        self.log("正在打开 Edge 窗口：请登录抖音（扫码/手机号）并过掉滑块验证，"
-                 "登录后窗口会自动关闭（只需一次）")
+        self.log("正在打开 Edge 窗口：只有抖音直连被风控时才需要这一步（登录一次以后复用）")
         try:
             subprocess.Popen([py, os.path.join(HERE, "douyin.py"), "--login"],
                              creationflags=0x00000008)  # DETACHED_PROCESS

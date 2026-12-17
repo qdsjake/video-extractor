@@ -430,7 +430,7 @@ def download_douyin(url: str, outdir: str, on_progress: Optional[ProgressCB] = N
         if solve:
             cmd.append("--solve")
         if on_log:
-            on_log("[抖音] 启动浏览器拦截视频流 …")
+            on_log("[抖音] 解析分享页直链（不需要登录，失败再自动开浏览器）…")
         return _run_streaming(cmd, 900, on_log, on_progress, "[抖音] ")
 
     try:

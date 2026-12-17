@@ -23,11 +23,15 @@ import os
 import re
 import sys
 import time
+import urllib.request
 
 from playwright.async_api import async_playwright
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
+# 分享页（h5）只认手机 UA，拿到的是 SSR 的 _ROUTER_DATA（含 video.play_addr）
+MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+             "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 PROFILE = os.path.join(HERE, "profile", "douyin_edge")
@@ -119,6 +123,120 @@ async def do_login() -> int:
     return 0
 
 
+# ── 直连路径：分享页 SSR 取直链（不需要登录 / 验证码 / 浏览器）──────────────
+
+def _http_get(url: str, headers: dict | None = None, timeout: int = 30):
+    h = {"User-Agent": MOBILE_UA, "Accept-Language": "zh-CN,zh;q=0.9"}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.geturl(), r.read()
+
+
+def resolve_aweme_id_http(target: str) -> str:
+    """不启浏览器解析短链 → aweme_id。"""
+    if target.isdigit():
+        return target
+    m = re.search(r"/(?:share/)?(?:video|note)/(\d{6,})", target)
+    if m:
+        return m.group(1)
+    final, html = _http_get(target)
+    text = html.decode("utf-8", "ignore")[:200000]
+    m = (re.search(r"/(?:share/)?(?:video|note)/(\d{6,})", final)
+         or re.search(r"/(?:share/)?(?:video|note)/(\d{6,})", text)
+         or re.search(r'"?aweme_id"?\D{0,4}(\d{15,})', text))
+    if not m:
+        raise RuntimeError(f"无法从链接解析 aweme_id: {final[:120]}")
+    return m.group(1)
+
+
+def _share_item(html: str) -> dict:
+    m = re.search(r"_ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>", html, re.S)
+    if not m:
+        raise RuntimeError("分享页没有 _ROUTER_DATA（可能改版或被风控）")
+    data = json.loads(m.group(1))
+    for v in (data.get("loaderData") or {}).values():
+        if isinstance(v, dict):
+            items = (v.get("videoInfoRes") or {}).get("item_list") or []
+            if items:
+                return items[0]
+    raise RuntimeError("分享页没有视频数据")
+
+
+def _play_urls(video: dict) -> list[tuple[int, str]]:
+    """候选直链，按宽度降序。playwm 自动换成无水印的 play。"""
+    cands: list[tuple[int, str]] = []
+    for b in video.get("bit_rate") or []:
+        pa = b.get("play_addr") or {}
+        urls = pa.get("url_list") or []
+        if urls:
+            cands.append((int(pa.get("width") or 0), urls[0]))
+    if not cands:
+        pa = video.get("play_addr") or {}
+        urls = pa.get("url_list") or []
+        if urls:
+            cands.append((int(pa.get("width") or 0), urls[0]))
+    fixed = []
+    for w, u in cands:
+        if "playwm" in u:
+            u = u.replace("/playwm/", "/play/").replace("ratio=720p", "ratio=1080p")
+        fixed.append((w, u))
+    fixed.sort(key=lambda t: t[0], reverse=True)
+    return fixed
+
+
+def try_direct(target: str, out: str, threads: int = 16, on_log=None) -> dict | None:
+    """纯 HTTP 直连：分享页 → play 直链 → fastdl 多线程。失败返回 None，交给浏览器路径。"""
+    log_ = on_log or log
+    try:
+        aid = resolve_aweme_id_http(target)
+        log_(f"[douyin] 直连路径 aweme_id={aid}")
+        _, raw = _http_get(f"https://www.iesdouyin.com/share/video/{aid}/")
+        item = _share_item(raw.decode("utf-8", "ignore"))
+        video = item.get("video") or {}
+        urls = _play_urls(video)
+        if not urls:
+            log_("[douyin] 分享页没给 play_addr，改用浏览器路径")
+            return None
+        desc = (item.get("desc") or "").strip()
+        author = ((item.get("author") or {}).get("nickname") or "").strip()
+        title = f"{author} - {desc}" if author else (desc or f"douyin_{aid}")
+        log_(f"[douyin] 直连命中 {video.get('width')}x{video.get('height')}")
+        dst = os.path.join(out, safe_name(title) + ".mp4")
+        base, ext = os.path.splitext(dst)
+        i = 1
+        while os.path.exists(dst):
+            dst = f"{base}_{i}{ext}"
+            i += 1
+        import fastdl
+        last = [0.0]
+
+        def prog(p, s, e):
+            now = time.time()
+            if now - last[0] < 2.0 and p < 99.9:
+                return
+            last[0] = now
+            log_(f"[douyin] {p:5.1f}% {s} {('剩 ' + e) if e else ''}".rstrip())
+
+        total = fastdl.download(
+            urls[0][1], dst,
+            headers={"Referer": "https://www.iesdouyin.com/", "User-Agent": MOBILE_UA},
+            threads=threads, on_log=log_, on_progress=prog)
+        if total < 50_000:
+            log_(f"[douyin] 直连只拿到 {total / 1024:.0f}KB，改用浏览器路径")
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+            return None
+        log_(f"[douyin] 直连完成 {total / 1e6:.1f} MB -> {dst}")
+        return {"ok": True, "path": dst, "title": title}
+    except Exception as e:
+        log_(f"[douyin] 直连失败（转浏览器路径）：{e}")
+        return None
+
+
 async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("target", nargs="?", default="")
@@ -138,6 +256,14 @@ async def main() -> int:
         emit({"ok": False, "error": "缺少链接"})
         return 1
     os.makedirs(a.out, exist_ok=True)
+
+    # 先走直连（不启浏览器、不要登录、不会弹验证码）；失败再退回浏览器路径
+    if not (a.solve or a.visible):
+        r = try_direct(a.target, a.out, a.threads)
+        if r:
+            emit(r)
+            return 0
+        log("[douyin] 直连未成功，退回浏览器拦截路径")
 
     async with async_playwright() as p:
         try:

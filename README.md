@@ -1,9 +1,17 @@
 # 视频提取器 · Video Extractor
 
-> 一个 Windows 桌面工具：粘贴视频链接 → 自动识别平台 → 下载视频 / 提取文字稿。
-> 覆盖 YouTube、B站、抖音、TikTok、快手、小红书、微博等 15+ 平台，长尾站点走浏览器媒体流嗅探兜底。
+**Windows 桌面视频下载 + 语音转文字工具** — 粘贴链接，自动识别平台，选画质，点一下就开始下。
+支持 **抖音、B站、YouTube、TikTok、快手、小红书、微博、X、腾讯、优酷、爱奇艺** 等 15+ 平台，无字幕视频还能在**本机**把语音转成带时间戳的文字稿。
 
-![截图](docs/screenshot.png)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)
+![GUI](https://img.shields.io/badge/GUI-tkinter-4B8BBE)
+![yt-dlp](https://img.shields.io/badge/core-yt--dlp-red)
+![Playwright](https://img.shields.io/badge/browser-Playwright-2EAD33?logo=playwright&logoColor=white)
+![Whisper](https://img.shields.io/badge/ASR-faster--whisper-FF6F61)
+![License](https://img.shields.io/badge/License-MIT-green)
+
+![演示：粘贴一个 B 站链接，下载 1080P](docs/demo.gif)
 
 **技术栈**：Python 3.11 · tkinter · yt-dlp · Playwright · ffmpeg · faster-whisper（CTranslate2）
 
@@ -23,6 +31,25 @@
 | 有字幕视频 → 文字稿 | 平台字幕优先，几秒出稿，不下载视频 |
 
 其他：批量粘贴（支持抖音分享口令自动抠链接）、画质档位（最高/1080P/720P/480P/仅音频 MP3）、1–5 路并发、实时进度/速度/ETA、队列双击播放、IDM 式多线程分段下载。
+
+### 和常见做法比
+
+| 常见做法 | 本工具 |
+|---|---|
+| 装 yt-dlp 敲命令行、记参数、记 `-f` 格式串 | 图形界面：粘贴 → 选画质 → 点开始，抖音分享口令直接粘 |
+| 抖音固定 `403 Fresh cookies are needed`，杀进程丢登录态 | 持久化 profile 过一次滑块，之后全程 headless；**双路取流**兜底 |
+| yt-dlp 不认识的站点只能放弃 | 自动降级到浏览器媒体流嗅探（m3u8/mp4），ffmpeg 落盘 |
+| 想转文字稿要传第三方平台 / 自己装模型折腾 | 一条命令在本机跑 Whisper，**不上传任何数据**；有字幕直接秒出 |
+| 下载器只能一个个等 | 1–5 路并发 + 16 线程分段，单文件实测 27MB/s |
+
+### 支持平台
+
+| 平台 | 路径 |
+|---|---|
+| 抖音 | Playwright 持久化登录态 + 双路取流（`aweme/detail` → CDN 流嗅探） |
+| B站 / 快手 / 小红书 / 微博 / 西瓜 / 腾讯 / 优酷 / 爱奇艺 / 网易云 | yt-dlp 直连 |
+| YouTube / TikTok / X / Instagram / Vimeo | yt-dlp + 自动代理分流 |
+| 其它任意站点 | 浏览器嗅探兜底 |
 
 ---
 
@@ -109,16 +136,28 @@ app.py          GUI 主程序（tkinter）：任务队列、线程池、主线�
 
 **前置**：Windows 10/11、Python 3.11、[ffmpeg](https://www.gyan.dev/ffmpeg/builds/)（在 PATH 里，或放在 `C:\ffmpeg\bin`）。境外站点需要本地代理（Clash / v2ray 等，端口 7897）。
 
-```bash
-git clone https://github.com/qdsjake/video-extract.git
-cd video-extract
+### 方式 A：一键安装（推荐）
 
+1. 下载本仓库（`Code → Download ZIP`，或 `git clone`）
+2. 双击 **`一键安装.bat`** —— 自动建 venv、装依赖、检查 ffmpeg
+3. 双击 **`启动.vbs`** —— 打开窗口（无黑框）
+
+```bash
+git clone https://github.com/qdsjake/video-extractor.git
+cd video-extractor
+```
+
+### 方式 B：手动
+
+```bash
 python -m venv venv
 venv\Scripts\python.exe -m pip install -r requirements.txt
 
 # 可选：NVIDIA 显卡加速
 venv\Scripts\python.exe -m pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
 ```
+
+![界面截图](docs/screenshot.png)
 
 > 抖音与嗅探模块通过 Playwright 以 `channel="msedge"` 驱动**系统已安装的 Edge**，不需要额外下载浏览器。
 
@@ -187,3 +226,26 @@ venv\Scripts\python.exe transcribe.py "<链接>" ./downloads
 - 不支持、也不尝试绕过 DRM 加密内容。
 - 工具本身不上传任何数据：视频下载到本地，语音转写在本机完成（模型文件首次从 Hugging Face 或其镜像下载）。
 - 抖音模块依赖本机登录态（浏览器 profile），profile 目录不会进入版本库。
+
+---
+
+## English TL;DR
+
+**Video Extractor** — a Windows desktop app (Python + tkinter) that downloads videos from 15+ platforms
+(Douyin, Bilibili, YouTube, TikTok, Xiaohongshu, Weibo, …) and transcribes them to timestamped text locally.
+
+What's inside:
+
+- **Four-layer fallback pipeline**: yt-dlp → Douyin-specific Playwright interception (two independent stream paths) → browser media sniffing for unknown sites → ffmpeg pull.
+- **IDM-style multi-threaded downloader** (`fastdl.py`): Range probing, pre-allocation, per-thread offset writes, resume on failure — ~20× faster transfer on the same 40 MB file (30s → 1.4s).
+- **Local speech-to-text** (`transcribe.py`): platform subtitles first, faster-whisper (CTranslate2) with CUDA/CPU auto-detection otherwise; no data leaves the machine.
+- **Thread-safe tkinter architecture**: single GUI thread + `ThreadPoolExecutor` workers + message queue pumping, throttled progress callbacks.
+
+Install: double-click `一键安装.bat`, then `启动.vbs`.
+
+---
+
+## 声明
+
+本项目仅用于个人学习与研究，请遵守各平台服务条款与版权规定。
+如果它对你有用，点个 ⭐ Star 是我继续维护的动力。
